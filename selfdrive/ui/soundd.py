@@ -27,10 +27,10 @@ FILTER_DT = 1. / (micd.SAMPLE_RATE / micd.FFT_SAMPLES)
 AMBIENT_DB = 24 # DB where MIN_VOLUME is applied
 DB_SCALE = 30 # AMBIENT_DB + DB_SCALE is where MAX_VOLUME is applied
 
-VOLUME_BASE = 10
+VOLUME_BASE = 1
 if HARDWARE.get_device_type() == "tizi":
   AMBIENT_DB = 30
-  VOLUME_BASE = 10
+  VOLUME_BASE = 1
 
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
 AudibleAlertSP = custom.SelfdriveStateSP.AudibleAlert
