@@ -17,7 +17,7 @@ def load_label():
   root = Path(__file__).resolve().parents[1]
   hud = root / 'selfdrive/ui/sunnypilot/mici/onroad/acpilot_hud.py'
   tree = ast.parse(hud.read_text(encoding='utf-8'))
-  tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in ('_fresh', '_mdx_steering_label')]
+  tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in ('_fresh', '_mdx_eps_label', '_mdx_steering_label')]
   namespace = {}
   exec(compile(tree, str(hud), 'exec'), namespace)
   return namespace['_mdx_steering_label']
@@ -36,17 +36,61 @@ class TestMDX(unittest.TestCase):
     sm.valid, sm.alive = dict.fromkeys(sm, True), dict.fromkeys(sm, True)
     sm.recv_frame, sm.recv_time = dict.fromkeys(sm, 5), dict.fromkeys(sm, 10.0)
     state = Obj(started=True, started_frame=1, CP=Obj(carFingerprint='ACURA_MDX_4G'), sm=sm)
-    self.assertEqual(label(state, 10), 'STEERING REQUESTED')
+    self.assertEqual(label(state, 10), 'REQ / EPS UNKNOWN')
     self.assertEqual(label(state, 10.3), 'STEERING UNKNOWN')
     cs.steerFaultTemporary = True
     self.assertEqual(label(state, 10), 'ASSIST UNAVAILABLE')
     cs.steerFaultTemporary = False
     cc.latActive = False
-    self.assertEqual(label(state, 10), 'STEERING OFF')
+    self.assertEqual(label(state, 10), 'NO STEER REQUEST')
     cs.canValid = False
     self.assertEqual(label(state, 10), 'STEERING UNKNOWN')
     state.CP.carFingerprint = 'OTHER'
     self.assertIsNone(label(state, 10))
+
+  def test_feedback(self):
+    root = Path(__file__).resolve().parents[1]
+    source = root / 'opendbc_repo/opendbc/car/honda/carstate.py'
+    tree = ast.parse(source.read_text(encoding='utf-8'))
+    tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == '_copy_mdx_eps']
+    namespace = {}
+    exec(compile(tree, str(source), 'exec'), namespace)
+    copy = namespace['_copy_mdx_eps']
+    label = load_label()
+    cs = Obj(canValid=True, steerFaultPermanent=False, steerFaultTemporary=False)
+    sm = Signals(carState=cs, carStateSP=Obj(), carControl=Obj(latActive=True),
+                 selfdriveState=Obj(enabled=True), selfdriveStateSP=Obj())
+    sm.valid, sm.alive = dict.fromkeys(sm, True), dict.fromkeys(sm, True)
+    sm.recv_frame, sm.recv_time = dict.fromkeys(sm, 5), dict.fromkeys(sm, 10.0)
+    state = Obj(started=True, started_frame=1, CP=Obj(carFingerprint='ACURA_MDX_4G'), sm=sm)
+    self.assertEqual(label(state, 10), 'REQ / EPS UNKNOWN')
+    for status, active, expected in [(0, 0, 'INACTIVE'), (1, 0, 'LOCKOUT'), (3, 0, 'LOCKOUT'),
+                                     (3, 1, 'UNKNOWN'), (4, 1, 'UNKNOWN'), (0, 2, 'UNKNOWN'), (0, 1, 'ACTIVE')]:
+      signals = dict(STEER_STATUS=status, STEER_CONTROL_ACTIVE=active)
+      times = dict.fromkeys(signals, 9_900_000_000)
+      cp = Obj(vl={'STEER_STATUS': signals}, ts_nanos={'STEER_STATUS': times})
+      sm['carStateSP'] = Obj(mdxEpsMonoTime=0)
+      copy(cp, sm['carStateSP'])
+      self.assertEqual(label(state, 10), 'REQ / EPS ' + expected)
+    sp = sm['carStateSP']
+    self.assertEqual(label(state, 10.001), 'REQ / EPS UNKNOWN')
+    sp.mdxEpsMonoTime = 10_000_000_001
+    self.assertEqual(label(state, 10), 'REQ / EPS UNKNOWN')
+    sp.mdxEpsMonoTime = 10_000_000_000
+    sm.valid['carStateSP'] = False
+    self.assertEqual(label(state, 10), 'REQ / EPS UNKNOWN')
+    sm.valid['carStateSP'] = True
+    cs.steerFaultPermanent = True
+    self.assertEqual(label(state, 10), 'ASSIST UNAVAILABLE')
+    cs.steerFaultPermanent = False
+    sm['carControl'].latActive = False
+    self.assertEqual(label(state, 10), 'NO STEER REQUEST')
+    times['STEER_STATUS'] += 1
+    out = Obj(mdxEpsMonoTime=0)
+    copy(cp, out)
+    self.assertEqual(out.mdxEpsMonoTime, 0)
+    copy(Obj(), out)
+    self.assertEqual(out.mdxEpsMonoTime, 0)
 
   def test_recorded_status(self):
     # Synthetic receive-only Cap'n Proto list fixture, never sent to a vehicle.
