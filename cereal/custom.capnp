@@ -437,6 +437,10 @@ struct BackupManagerSP @0xf98d843bfd7004a3 {
 
 struct CarStateSP @0xb86e6369214c01c8 {
   speedLimit @0 :Float32;
+  # Receive-only MDX feedback. Zero timestamp means no usable sample.
+  mdxEpsMonoTime @1 :UInt64;
+  mdxEpsActive @2 :Bool;
+  mdxEpsStatus @3 :UInt8;
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {
