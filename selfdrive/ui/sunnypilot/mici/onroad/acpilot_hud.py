@@ -70,6 +70,29 @@ def _fully_disengaged(state, now):
     return False
 
 
+def _mdx_steering_label(state, now):
+  """Intent only. No verified rack-response signal is available on this HUD."""
+  if not state.started or getattr(getattr(state, "CP", None), "carFingerprint", None) != "ACURA_MDX_4G":
+    return None
+  sm = state.sm
+  if not all(_fresh(sm, k, state.started_frame, now, 0.25)
+             for k in ("carState", "carControl", "selfdriveState", "selfdriveStateSP")):
+    return "STEERING UNKNOWN"
+  try:
+    cs, cc = sm["carState"], sm["carControl"]
+    if not cs.canValid:
+      return "STEERING UNKNOWN"
+    if cs.steerFaultTemporary or cs.steerFaultPermanent:
+      return "ASSIST UNAVAILABLE"
+    if cc.latActive:
+      return "STEERING REQUESTED"
+    if sm["selfdriveState"].enabled or sm["selfdriveStateSP"].mads.enabled or cs.cruiseState.enabled:
+      return "STEERING OFF"
+  except (AttributeError, KeyError, TypeError, ValueError):
+    return "STEERING UNKNOWN"
+  return None
+
+
 def _enum_ordinal(value):
   """Normalize a Cap'n Proto dynamic enum or a synthetic/ordinal value."""
   value = getattr(value, "raw", getattr(value, "value", value))
@@ -317,6 +340,26 @@ class ACpilotHud:
     self._draw_manual_indicators(rect, hud, angle)
     return label_rect
 
+  def _draw_mdx_status(self, rect, state, now, hud, course_box):
+    if hud.drawing_top_icons():
+      return None
+    text = _mdx_steering_label(state, now)
+    if not text:
+      return None
+    left = rect.x + 100
+    right = course_box.x - 6 if course_box is not None else rect.x + rect.width - 16
+    for size in (20, 18, 16, 14):
+      bounds = measure_text_cached(self._font_bold, text, size)
+      width = bounds.x + 18
+      if width <= right - left:
+        cx = max(left + width / 2, min(rect.x + rect.width / 2, right - width / 2))
+        box = rl.Rectangle(cx - width / 2, rect.y + 9, width, bounds.y + 12)
+        rl.draw_rectangle_rounded(box, 0.35, 8, rl.Color(0, 0, 0, 205))
+        color = rl.WHITE if text == "STEERING OFF" else rl.Color(255, 199, 93, 255)
+        self._text(self._font_bold, text, size, cx, box.y + 6, color)
+        return box
+    return None
+
   def render(self, rect, state, alert, hud, dm_renderer):
     now = time.monotonic()
     # Remember valid courses even when an alert temporarily owns the view.
@@ -339,6 +382,8 @@ class ACpilotHud:
       except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         angle = None
       label_rect = self._draw_manual(rect, hud, angle, course_box)
+    else:
+      label_rect = self._draw_mdx_status(rect, state, now, hud, course_box)
     self._draw_vision_status(rect, hud, dm_renderer, _dm_overlay_status(state, now, manual), avoid=label_rect)
     # Retain course in both modes, with native warning priority unchanged.
     self._draw_course(rect, course, cached, course_box, avoid=label_rect)
