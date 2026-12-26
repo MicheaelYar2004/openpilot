@@ -70,8 +70,28 @@ def _fully_disengaged(state, now):
     return False
 
 
+def _mdx_eps_label(state, now):
+  """EPS activity is controller feedback, never proof of delivered torque."""
+  sm = state.sm
+  unknown = "REQ / EPS UNKNOWN"
+  if not _fresh(sm, "carStateSP", state.started_frame, now, 0.1):
+    return unknown
+  try:
+    sp = sm["carStateSP"]
+    stamp = sp.mdxEpsMonoTime
+    if not stamp or not 0 <= int(now * 1e9) - stamp <= 100_000_000:
+      return unknown
+    if sp.mdxEpsStatus in (1, 3):
+      return unknown if sp.mdxEpsActive else "REQ / EPS LOCKOUT"
+    if sp.mdxEpsStatus != 0:
+      return unknown
+    return "REQ / EPS ACTIVE" if sp.mdxEpsActive else "REQ / EPS INACTIVE"
+  except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+    return unknown
+
+
 def _mdx_steering_label(state, now):
-  """Intent only. No verified rack-response signal is available on this HUD."""
+  """Separate lateral intent from the MDX controller report."""
   if not state.started or getattr(getattr(state, "CP", None), "carFingerprint", None) != "ACURA_MDX_4G":
     return None
   sm = state.sm
@@ -85,9 +105,9 @@ def _mdx_steering_label(state, now):
     if cs.steerFaultTemporary or cs.steerFaultPermanent:
       return "ASSIST UNAVAILABLE"
     if cc.latActive:
-      return "STEERING REQUESTED"
+      return _mdx_eps_label(state, now)
     if sm["selfdriveState"].enabled or sm["selfdriveStateSP"].mads.enabled or cs.cruiseState.enabled:
-      return "STEERING OFF"
+      return "NO STEER REQUEST"
   except (AttributeError, KeyError, TypeError, ValueError):
     return "STEERING UNKNOWN"
   return None
@@ -355,7 +375,7 @@ class ACpilotHud:
         cx = max(left + width / 2, min(rect.x + rect.width / 2, right - width / 2))
         box = rl.Rectangle(cx - width / 2, rect.y + 9, width, bounds.y + 12)
         rl.draw_rectangle_rounded(box, 0.35, 8, rl.Color(0, 0, 0, 205))
-        color = rl.WHITE if text == "STEERING OFF" else rl.Color(255, 199, 93, 255)
+        color = rl.WHITE if text == "NO STEER REQUEST" else rl.Color(255, 199, 93, 255)
         self._text(self._font_bold, text, size, cx, box.y + 6, color)
         return box
     return None
