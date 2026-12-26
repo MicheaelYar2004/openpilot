@@ -1,0 +1,56 @@
+name: MDX EPS offline checks
+on:
+  push:
+    branches: [dev/observer-diagnostics]
+    paths:
+      - .github/workflows/mdx-eps.yml
+      - tools/*mdx_eps.py
+      - cereal/custom.capnp
+      - opendbc_repo/opendbc/car/structs.py
+      - opendbc_repo/opendbc/car/honda/carstate.py
+      - selfdrive/ui/sunnypilot/mici/onroad/acpilot_hud.py
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/*mdx_eps.py
+            /cereal/custom.capnp
+            /cereal/include/c++.capnp
+            /opendbc_repo/opendbc/car/structs.py
+            /opendbc_repo/opendbc/car/honda/carstate.py
+            /selfdrive/ui/sunnypilot/mici/onroad/acpilot_hud.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Test receive parser and HUD logic with synthetic inputs
+        run: python tools/test_mdx_eps.py -v
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify CarStateSP defaults and binary round trip
+        run: |
+          python -m pip install --only-binary=:all: pycapnp==2.0.0
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          import capnp
+          schema = capnp.load(str(Path('cereal/custom.capnp').resolve())).CarStateSP
+          tree = ast.parse(Path('opendbc_repo/opendbc/car/structs.py').read_text())
+          record = next(c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == 'CarStateSP')
+          fields = {f.target.id: f.annotation.id for f in record.body if isinstance(f, ast.AnnAssign)}
+          defaults = dict(speedLimit=0.0, mdxEpsMonoTime=0, mdxEpsActive=False, mdxEpsStatus=0)
+          assert fields == {k: type(v).__name__ for k, v in defaults.items()}
+          assert schema.new_message().to_dict() == defaults
+          for status, active in [(0, True), (0, False), (1, False), (3, False)]:
+              payload = dict(speedLimit=12.5, mdxEpsMonoTime=10_000_000_001, mdxEpsActive=active, mdxEpsStatus=status)
+              with schema.from_bytes(schema.new_message(**payload).to_bytes()) as decoded:
+                  assert decoded.to_dict() == payload
+          PY
