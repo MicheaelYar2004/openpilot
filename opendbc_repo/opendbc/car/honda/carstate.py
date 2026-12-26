@@ -20,6 +20,23 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
 
+def _copy_mdx_eps(cp, out):
+  """Copy one decoded receive sample into a fresh CarStateSP for display only."""
+  try:
+    signals = cp.vl["STEER_STATUS"]
+    times = cp.ts_nanos["STEER_STATUS"]
+    timestamp = times["STEER_CONTROL_ACTIVE"]
+    active, status = signals["STEER_CONTROL_ACTIVE"], signals["STEER_STATUS"]
+    if not (isinstance(timestamp, int) and 0 < timestamp < 2**64 and timestamp == times["STEER_STATUS"]):
+      return
+    if active in (0, 1) and status in range(7):
+      out.mdxEpsActive = bool(active)
+      out.mdxEpsStatus = int(status)
+      out.mdxEpsMonoTime = timestamp
+  except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+    return
+
+
 class CarState(CarStateBase, CarStateExt):
   def __init__(self, CP, CP_SP):
     CarStateBase.__init__(self, CP, CP_SP)
@@ -236,6 +253,8 @@ class CarState(CarStateBase, CarStateExt):
 
     CarStateExt.update(self, ret, can_parsers)
 
+    if self.CP.carFingerprint == CAR.ACURA_MDX_4G:
+      _copy_mdx_eps(cp, ret_sp)
     return ret, ret_sp
 
   def get_can_parsers(self, CP, CP_SP):
