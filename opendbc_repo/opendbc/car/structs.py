@@ -170,3 +170,6 @@ class CarControlSP:
 @auto_dataclass
 class CarStateSP:
   speedLimit: float = auto_field()
+  mdxEpsMonoTime: int = auto_field()
+  mdxEpsActive: bool = auto_field()
+  mdxEpsStatus: int = auto_field()
